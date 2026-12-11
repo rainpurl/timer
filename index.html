@@ -763,6 +763,7 @@
   let ticker = null;
   let lastSecond = null;
   let context = null;
+  let mixBus = null;
   let cueId = 0;
   let apiPromise = null;
 
@@ -1407,6 +1408,51 @@
     return context && context.state === "running" ? context : null;
   }
 
+  /* Shared output for cues and noise. Anything up to 0.8 passes through
+     unchanged; only peaks where a loud cue lands on top of the noise are
+     rounded off, so the two together never hard clip. */
+
+  function output(ctx) {
+    if (mixBus && mixBus.context === ctx) return mixBus.input;
+
+    const input = ctx.createGain();
+    const shaper = ctx.createWaveShaper();
+    const points = 4097;
+    const curve = new Float32Array(points);
+    const knee = .8;
+    const room = .19;
+
+    // The input gain halves the signal so the curve covers -2 to 2.
+    input.gain.value = .5;
+
+    for (let i = 0; i < points; i++) {
+      const x = (i / (points - 1) * 2 - 1) * 2;
+      const size = Math.abs(x);
+      const y = size <= knee
+        ? size
+        : knee + room * Math.tanh((size - knee) / room);
+
+      curve[i] = Math.sign(x) * y;
+    }
+
+    shaper.curve = curve;
+    shaper.oversample = "4x";
+
+    input.connect(shaper);
+    shaper.connect(ctx.destination);
+
+    mixBus = { context: ctx, input };
+    return input;
+  }
+
+  /* Cue peak level for a 0 to 100 setting. The curve keeps low settings
+     close to before and lets the top of the range reach about 15 dB
+     louder, enough to sit above the radio and Deep noise at full volume. */
+
+  function cueLevel(volume) {
+    return .8 * Math.pow(volume / 100, 1.8);
+  }
+
   function silenceCues() {
     cueId++;
 
@@ -1464,11 +1510,11 @@
         osc.frequency.value = frequency;
 
         gain.gain.setValueAtTime(0, at);
-        gain.gain.linearRampToValueAtTime(.14 * volume / 100 * level, at + .015);
+        gain.gain.linearRampToValueAtTime(cueLevel(volume) * level, at + .015);
         gain.gain.exponentialRampToValueAtTime(.0001, at + length);
 
         osc.connect(gain);
-        gain.connect(ctx.destination);
+        gain.connect(output(ctx));
         voices.add(osc);
 
         osc.onended = () => {
@@ -1586,7 +1632,7 @@
       source.connect(high);
       high.connect(low);
       low.connect(gain);
-      gain.connect(ctx.destination);
+      gain.connect(output(ctx));
 
       noise.node = source;
       noise.gain = gain;
