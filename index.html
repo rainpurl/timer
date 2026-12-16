@@ -970,8 +970,18 @@
     );
   }
 
+  let renderedTheme = "";
+
   function render() {
     document.documentElement.dataset.theme = prefs.theme;
+
+    if (window.AndroidTimer && renderedTheme !== prefs.theme) {
+      renderedTheme = prefs.theme;
+
+      try {
+        window.AndroidTimer.theme(prefs.theme);
+      } catch {}
+    }
     $("sun").hidden = prefs.theme !== "dark";
     $("moon").hidden = prefs.theme !== "light";
 
@@ -1418,7 +1428,8 @@
     wanted: false,
     clearing: null,
     key: "",
-    stamp: 0
+    stamp: 0,
+    native: null
   };
 
   function silentClip() {
@@ -1567,7 +1578,39 @@
     } catch {}
   }
 
+  // Inside the Android app, the app shows its own countdown
+  // notification (and status bar chip), so the page only reports
+  // the timer to it.
+  function syncNative() {
+    const view = prefs.lockScreen ? lockView() : null;
+    let json = "";
+
+    if (view) {
+      json = JSON.stringify({
+        run: view.run,
+        end: view.run ? view.end : 0,
+        left: view.run ? 0 : view.left,
+        total: view.total,
+        name: view.name,
+        detail: view.detail,
+        kind: view.kind
+      });
+    }
+
+    if (json === lock.native) return;
+    lock.native = json;
+
+    try {
+      window.AndroidTimer.update(json);
+    } catch {}
+  }
+
   function syncLock() {
+    if (window.AndroidTimer) {
+      syncNative();
+      return;
+    }
+
     const view = prefs.lockScreen && "mediaSession" in navigator
       ? lockView()
       : null;
@@ -2261,6 +2304,15 @@
   }
 
   $("reset").addEventListener("click", resetTimer);
+
+  // Lets the Android app's notification buttons and its end-of-phase
+  // alarm reach the timer.
+  window.timerNative = {
+    tick: () => tick(),
+    toggle: () => toggleTimer(),
+    skip: () => $("skip").click(),
+    reset: () => resetTimer()
+  };
 
   $("skip").addEventListener("click", () => {
     if (isInterval()) {

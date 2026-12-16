@@ -1,0 +1,74 @@
+name: Android app
+
+# Builds the Android app and commits the APK to android/timer.apk on the
+# same branch. Runs only on claude/ branches, or by hand, so main never
+# gets a build commit.
+on:
+  push:
+    branches:
+      - "claude/**"
+    paths:
+      - "android/**"
+      - "!android/timer.apk"
+      - "!android/build-log.txt"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Make a signing key
+        run: |
+          keytool -genkeypair -noprompt \
+            -keystore "$RUNNER_TEMP/timer.jks" \
+            -storepass "$GITHUB_RUN_ID-timer" -keypass "$GITHUB_RUN_ID-timer" \
+            -alias timer -keyalg RSA -keysize 2048 -validity 10000 \
+            -dname "CN=Timer, O=katr.es"
+
+      - name: Build
+        working-directory: android
+        env:
+          TIMER_KEYSTORE: ${{ runner.temp }}/timer.jks
+        run: |
+          export TIMER_KEYSTORE_PASSWORD="$GITHUB_RUN_ID-timer"
+          chmod +x gradlew
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/build-log.txt"
+
+      - name: Commit the APK
+        run: |
+          cp android/app/build/outputs/apk/release/app-release.apk android/timer.apk
+          git rm -q --cached --ignore-unmatch android/build-log.txt
+          rm -f android/build-log.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/timer.apk
+          git commit -m "Build the Android app"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"
+
+      - name: Commit the build log
+        if: failure()
+        run: |
+          cp "$RUNNER_TEMP/build-log.txt" android/build-log.txt || echo "No build log" > android/build-log.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add android/build-log.txt
+          git commit -m "Android build failed, log attached"
+          git pull --rebase origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:$GITHUB_REF_NAME"

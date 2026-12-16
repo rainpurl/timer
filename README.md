@@ -16,3 +16,15 @@ It is on by default and can be turned off in Settings with "Lock screen countdow
 A web app cannot add a pill to the status bar, a Live Activity, the Dynamic Island timer, or an Android Live Update chip. Those need a native app.
 
 Live radio loads a YouTube embed, so serve the page over HTTP or HTTPS rather than opening the file directly.
+
+## Android app
+
+`android/` holds a small Android app that opens timer.katr.es and keeps the time left in view while you use other apps.
+
+- While a timer runs, an ongoing notification counts down on its own and has Pause, Resume and Skip buttons. It shows on the lock screen too.
+- On Android 16 and later, the app also asks to show the countdown as a chip in the status bar (a Live Update). The first time you open the app it takes you to the setting to allow it.
+- At the end of each phase an alarm wakes the app, so the next phase starts and its sound plays on time even with the screen off.
+- The app loads the live site, so changes to `index.html` reach it without a new APK.
+- The "Lock screen countdown" setting turns the notification off and on.
+
+GitHub builds the app on every push to a `claude/` branch that changes `android/` and commits it as `android/timer.apk`. Each build gets a new signing key, so to install a newer build, uninstall the old one first.

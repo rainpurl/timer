@@ -1,0 +1,48 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace "es.katr.timer"
+    compileSdk 36
+
+    defaultConfig {
+        applicationId "es.katr.timer"
+        minSdk 26
+        targetSdk 36
+        versionCode 1
+        versionName "1.0"
+    }
+
+    // The workflow passes a keystore through these variables. Without
+    // them the release APK is left unsigned.
+    def storePath = System.getenv("TIMER_KEYSTORE")
+
+    signingConfigs {
+        if (storePath) {
+            release {
+                storeFile file(storePath)
+                storePassword System.getenv("TIMER_KEYSTORE_PASSWORD")
+                keyAlias "timer"
+                keyPassword System.getenv("TIMER_KEYSTORE_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            if (storePath) signingConfig signingConfigs.release
+        }
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+}
