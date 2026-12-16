@@ -679,6 +679,10 @@
       <input name="followAudio" type="checkbox">
     </label>
     <label class="setting">
+      Lock screen countdown
+      <input name="lockScreen" type="checkbox">
+    </label>
+    <label class="setting">
       Timer sound cues
       <input name="sound" type="checkbox">
     </label>
@@ -692,7 +696,10 @@
     <p class="dialog-note">
       Changing the active duration resets its timer. Selected audio pauses
       during breaks when “Audio follows timer” is on. Interval changes apply
-      from the next interval. Space starts or pauses. R resets.
+      from the next interval. Lock screen countdown shows the time left
+      on the lock screen and in Now Playing while the timer runs; on
+      iPhone it pauses music playing in other apps. Space starts or
+      pauses. R resets.
     </p>
 
     <div class="dialog-actions">
@@ -735,7 +742,8 @@
     ivBreak: 0,
     ivRounds: 0,
     ivFlash: true,
-    ivWake: true
+    ivWake: true,
+    lockScreen: true
   };
 
   let prefs = { ...DEFAULTS };
@@ -874,7 +882,7 @@
       prefs.ivBreak = int(p.ivBreak, 0, 59999, 0);
       prefs.ivRounds = int(p.ivRounds, 0, 999, 0);
 
-      for (const key of ["ivFlash", "ivWake"]) {
+      for (const key of ["ivFlash", "ivWake", "lockScreen"]) {
         if (typeof p[key] === "boolean") prefs[key] = p[key];
       }
 
@@ -1038,6 +1046,7 @@
     tick();
 
     if (sync) syncAudio(gesture);
+    syncLock();
   }
 
   function finish() {
@@ -1392,6 +1401,253 @@
     commit(true, true);
     announce((next === "interval" ? "Interval" : "Pomodoro") + " timer.");
   }
+
+  /* Lock screen countdown
+
+     A web app cannot put a pill in the status bar, start a Live Activity
+     or post a live updating notification; those need a native app. The
+     closest thing is the system media controls. While a timer runs, a
+     silent clip plays and the Media Session API describes the phase as
+     a track whose length is the phase length. iOS shows it on the lock
+     screen, in Control Center and in Now Playing; Android shows it as a
+     media notification. The system moves the progress bar and the time
+     left by itself, so it keeps counting while the page is asleep. */
+
+  const lock = {
+    audio: null,
+    wanted: false,
+    clearing: null,
+    key: "",
+    stamp: 0
+  };
+
+  function silentClip() {
+    // 10 seconds of 8 kHz, 8 bit mono silence. Chrome only shows media
+    // controls for media of at least 5 seconds.
+    const rate = 8000;
+    const length = rate * 10;
+    const buffer = new ArrayBuffer(44 + length);
+    const view = new DataView(buffer);
+    const text = (at, word) => {
+      for (let i = 0; i < word.length; i++) {
+        view.setUint8(at + i, word.charCodeAt(i));
+      }
+    };
+
+    text(0, "RIFF");
+    view.setUint32(4, 36 + length, true);
+    text(8, "WAVE");
+    text(12, "fmt ");
+    view.setUint32(16, 16, true);
+    view.setUint16(20, 1, true);      // PCM
+    view.setUint16(22, 1, true);      // mono
+    view.setUint32(24, rate, true);
+    view.setUint32(28, rate, true);   // bytes per second
+    view.setUint16(32, 1, true);      // bytes per sample
+    view.setUint16(34, 8, true);      // bits per sample
+    text(36, "data");
+    view.setUint32(40, length, true);
+    new Uint8Array(buffer, 44).fill(128);   // 128 is silence at 8 bits
+
+    return URL.createObjectURL(new Blob([buffer], { type: "audio/wav" }));
+  }
+
+  function lockAudio() {
+    if (lock.audio) return lock.audio;
+
+    const audio = document.createElement("audio");
+
+    audio.src = silentClip();
+    audio.loop = true;
+    audio.preload = "auto";
+    audio.setAttribute("playsinline", "");
+    audio.setAttribute("aria-hidden", "true");
+
+    // Media events keep firing while the app is in the background, so
+    // they also move the timer on when ordinary timeouts are held back.
+    audio.addEventListener("timeupdate", () => {
+      const now = Date.now();
+      if (now - lock.stamp < 1000) return;
+
+      lock.stamp = now;
+      tick();
+      lockPosition();
+    });
+
+    document.body.append(audio);
+    lock.audio = audio;
+
+    return audio;
+  }
+
+  function clockTime(ms) {
+    return new Date(ms).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit"
+    });
+  }
+
+  function mmss(ms) {
+    const seconds = Math.ceil(ms / 1000);
+    return Math.floor(seconds / 60) + ":" +
+      String(seconds % 60).padStart(2, "0");
+  }
+
+  // What the lock screen should show, or null when nothing is under way.
+  function lockView() {
+    if (isInterval()) {
+      if (iv.mode !== "running" && iv.mode !== "paused") return null;
+      if (iv.total <= 0) return null;
+
+      const limit = prefs.ivRounds;
+
+      return {
+        run: iv.mode === "running",
+        total: iv.total,
+        left: ivLeft(),
+        end: iv.deadline,
+        name: iv.phase === "work" ? "Interval" : "Break",
+        detail: "Round " + iv.round + (limit > 0 ? " of " + limit : ""),
+        kind: "Interval timer"
+      };
+    }
+
+    if (!running() && state.remaining >= duration()) return null;
+
+    return {
+      run: running(),
+      total: duration(),
+      left: left(),
+      end: state.deadline,
+      name: NAMES[state.mode],
+      detail: state.cycle + " of " + prefs.rounds + " sessions done",
+      kind: "Pomodoro"
+    };
+  }
+
+  function lockPosition() {
+    const view = lockView();
+    if (!lock.wanted || !view || !("mediaSession" in navigator)) return;
+
+    const duration = view.total / 1000;
+    const position = Math.max(0, Math.min(duration, (view.total - view.left) / 1000));
+
+    try {
+      navigator.mediaSession.setPositionState({
+        duration,
+        position,
+        playbackRate: 1
+      });
+    } catch {}
+  }
+
+  // Waits a few seconds before letting go, so the finish cue still
+  // plays while the app is in the background.
+  function lockClear() {
+    if (!lock.wanted || lock.clearing) return;
+
+    lock.clearing = setTimeout(lockRelease, 3000);
+  }
+
+  function lockRelease() {
+    lock.clearing = null;
+    lock.wanted = false;
+    lock.key = "";
+
+    if (lock.audio) lock.audio.pause();
+
+    try {
+      navigator.mediaSession.metadata = null;
+      navigator.mediaSession.playbackState = "none";
+      navigator.mediaSession.setPositionState(null);
+    } catch {}
+
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "auto";
+    } catch {}
+  }
+
+  function syncLock() {
+    const view = prefs.lockScreen && "mediaSession" in navigator
+      ? lockView()
+      : null;
+
+    if (!view) {
+      lockClear();
+      return;
+    }
+
+    clearTimeout(lock.clearing);
+    lock.clearing = null;
+    lock.wanted = true;
+
+    const title = view.run
+      ? view.name + " · ends " + clockTime(view.end)
+      : view.name + " · paused, " + mmss(view.left) + " left";
+
+    const key = title + "|" + view.detail;
+
+    if (key !== lock.key) {
+      lock.key = key;
+
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title,
+          artist: view.detail,
+          album: view.kind
+        });
+      } catch {}
+    }
+
+    try {
+      navigator.mediaSession.playbackState = view.run ? "playing" : "paused";
+    } catch {}
+
+    lockPosition();
+
+    const audio = lockAudio();
+
+    if (view.run) {
+      try {
+        // Keeps playing when the app goes to the background.
+        if (navigator.audioSession) navigator.audioSession.type = "playback";
+      } catch {}
+
+      if (audio.paused) audio.play().catch(() => {});
+    } else if (!audio.paused) {
+      audio.pause();
+    }
+  }
+
+  function lockAction(action, handler) {
+    try {
+      navigator.mediaSession.setActionHandler(action, handler);
+    } catch {}
+  }
+
+  if ("mediaSession" in navigator) {
+    lockAction("play", () => {
+      if (isInterval() ? iv.mode !== "running" : !running()) toggleTimer();
+      else syncLock();
+    });
+
+    lockAction("pause", () => {
+      if (isInterval() ? iv.mode === "running" : running()) toggleTimer();
+      else syncLock();
+    });
+
+    lockAction("nexttrack", () => $("skip").click());
+
+    for (const action of ["previoustrack", "seekbackward", "seekforward", "seekto"]) {
+      lockAction(action, null);
+    }
+  }
+
+  // A browser only lets audio start after a tap. If a running timer was
+  // restored on load, start the lock screen countdown on the first tap.
+  document.addEventListener("pointerdown", () => {
+    if (lock.wanted && lock.audio && lock.audio.paused) syncLock();
+  }, { capture: true });
 
   /* Notification sounds */
 
@@ -2117,7 +2373,7 @@
       form.elements.namedItem(key).value = prefs[key];
     }
 
-    for (const key of ["autoBreaks", "autoFocus", "followAudio", "sound"]) {
+    for (const key of ["autoBreaks", "autoFocus", "followAudio", "sound", "lockScreen"]) {
       form.elements.namedItem(key).checked = prefs[key];
     }
 
@@ -2164,7 +2420,7 @@
       prefs[key] = Number(form.elements.namedItem(key).value);
     }
 
-    for (const key of ["autoBreaks", "autoFocus", "followAudio", "sound"]) {
+    for (const key of ["autoBreaks", "autoFocus", "followAudio", "sound", "lockScreen"]) {
       prefs[key] = form.elements.namedItem(key).checked;
     }
 
@@ -2233,6 +2489,7 @@
     } else {
       tick();
       render();
+      syncLock();
 
       // Screen wake locks are dropped while the page is hidden.
       if (isInterval() && iv.mode === "running") requestWake();
@@ -2252,6 +2509,7 @@
       tick();
       render();
       syncAudio();
+      syncLock();
     }
   });
 
@@ -2260,6 +2518,7 @@
   $("noise-volume").value = prefs.noiseVolume;
   render();
   tick();
+  syncLock();
 
   if (isInterval() && iv.mode === "running") requestWake();
 })();
