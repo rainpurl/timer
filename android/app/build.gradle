@@ -10,8 +10,8 @@ android {
         applicationId "es.katr.timer"
         minSdk 26
         targetSdk 36
-        versionCode 3
-        versionName "1.2"
+        versionCode 4
+        versionName "1.3"
     }
 
     // The workflow passes a keystore through these variables. Without

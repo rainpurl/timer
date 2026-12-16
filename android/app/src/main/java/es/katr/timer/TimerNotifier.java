@@ -155,6 +155,11 @@ final class TimerNotifier {
 
         Bundle extras = new Bundle();
         extras.putBoolean("android.requestPromotedOngoing", true);
+
+        // Samsung One UI 8.5 and later only shows another app's Live
+        // Update as a status bar chip when this extra is set. It has no
+        // effect anywhere else.
+        extras.putBoolean("android.ongoingActivityNoti.automation", true);
         builder.addExtras(extras);
 
         try {
