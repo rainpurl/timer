@@ -35,6 +35,8 @@ final class TimerNotifier {
         Notification notification = build(context, state);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
 
+        if (!manager.areNotificationsEnabled()) askForNotifications(context);
+
         if (!serviceOn) {
             TimerService.pending = notification;
             serviceOn = true;
@@ -128,6 +130,22 @@ final class TimerNotifier {
                 method.invoke(builder, chipText);
             } catch (Exception ignored) {
             }
+        }
+    }
+
+    // Notifications are off for the app, so nothing can show. Opens
+    // the app's notification settings, once per app launch.
+    private static boolean askedForNotifications = false;
+
+    private static void askForNotifications(Context context) {
+        if (askedForNotifications) return;
+        askedForNotifications = true;
+
+        try {
+            context.startActivity(new Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.getPackageName())
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        } catch (Exception ignored) {
         }
     }
 

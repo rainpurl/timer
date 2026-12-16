@@ -75,6 +75,12 @@ public class MainActivity extends Activity {
         web.setWebChromeClient(new WebChromeClient());
         web.setWebViewClient(new WebViewClient() {
             @Override
+            public void onPageFinished(WebView view, String url) {
+                Uri page = Uri.parse(url);
+                if (HOST.equals(page.getHost())) view.evaluateJavascript(bridge(), null);
+            }
+
+            @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
                 if (!request.isForMainFrame()) return false;
 
@@ -128,6 +134,25 @@ public class MainActivity extends Activity {
         }
         web.destroy();
         super.onDestroy();
+    }
+
+    private String bridgeScript;
+
+    // Script that lets the app read the timer on any version of the page.
+    private String bridge() {
+        if (bridgeScript != null) return bridgeScript;
+
+        try (java.io.InputStream in = getAssets().open("bridge.js")) {
+            java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int n;
+            while ((n = in.read(buffer)) > 0) out.write(buffer, 0, n);
+            bridgeScript = out.toString("UTF-8");
+        } catch (Exception e) {
+            bridgeScript = "";
+        }
+
+        return bridgeScript;
     }
 
     // Runs window.timerNative[name]() on the page.
