@@ -95,7 +95,7 @@ final class TimerNotifier {
                     .setWhen(end)
                     .setShowWhen(true)
                     .setUsesChronometer(true)
-                    .setChronometerCountdown(true);
+                    .setChronometerCountDown(true);
         } else {
             builder.setContentTitle(name + " paused")
                     .setContentText(clock(left) + " left" + (detail.isEmpty() ? "" : " · " + detail))
