@@ -32,20 +32,34 @@ jobs:
           distribution: temurin
           java-version: "17"
 
+      # Keep one signing key across builds, so a new build installs
+      # over the old one. The key lives in the Actions cache, which
+      # drops it after 7 days without a build; the next build then makes
+      # a new key, and that one build needs an uninstall first.
+      - name: Restore the signing key
+        id: key
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/key
+          key: timer-signing-key-v1
+
       - name: Make a signing key
+        if: steps.key.outputs.cache-hit != 'true'
         run: |
+          mkdir -p "$RUNNER_TEMP/key"
+          head -c 24 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' > "$RUNNER_TEMP/key/password"
           keytool -genkeypair -noprompt \
-            -keystore "$RUNNER_TEMP/timer.jks" \
-            -storepass "$GITHUB_RUN_ID-timer" -keypass "$GITHUB_RUN_ID-timer" \
+            -keystore "$RUNNER_TEMP/key/timer.jks" \
+            -storepass "$(cat "$RUNNER_TEMP/key/password")" -keypass "$(cat "$RUNNER_TEMP/key/password")" \
             -alias timer -keyalg RSA -keysize 2048 -validity 10000 \
             -dname "CN=Timer, O=katr.es"
 
       - name: Build
         working-directory: android
         env:
-          TIMER_KEYSTORE: ${{ runner.temp }}/timer.jks
+          TIMER_KEYSTORE: ${{ runner.temp }}/key/timer.jks
         run: |
-          export TIMER_KEYSTORE_PASSWORD="$GITHUB_RUN_ID-timer"
+          export TIMER_KEYSTORE_PASSWORD="$(cat "$RUNNER_TEMP/key/password")"
           chmod +x gradlew
           set -o pipefail
           ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/build-log.txt"

@@ -16,10 +16,11 @@ import org.json.JSONObject;
 import java.lang.reflect.Method;
 
 /*
- * The ongoing timer notification. While the timer runs it shows a
- * countdown that the system keeps moving by itself. On Android 16 and
- * later it also asks to be promoted to a Live Update, which shows the
- * countdown as a chip in the status bar.
+ * The ongoing timer notification. The time left is its title, redrawn
+ * each second while the screen is on. On Android 16 and later it also
+ * asks to be promoted to a Live Update, which puts it at the top of the
+ * shade and shows the time as a chip in the status bar (on Samsung, in
+ * the Now Bar).
  */
 final class TimerNotifier {
 
@@ -31,7 +32,38 @@ final class TimerNotifier {
     private TimerNotifier() {
     }
 
+    // The last state the page reported, and a loop that redraws the
+    // notification each second so the time left reads like a clock.
+    private static JSONObject last;
+    private static final android.os.Handler loop =
+            new android.os.Handler(android.os.Looper.getMainLooper());
+    private static Context appContext;
+
+    private static final Runnable redraw = new Runnable() {
+        @Override
+        public void run() {
+            if (last == null || appContext == null) return;
+
+            android.os.PowerManager power = appContext.getSystemService(android.os.PowerManager.class);
+
+            // Nobody sees the notification with the screen off, so only
+            // redraw while it is on.
+            if (power == null || power.isInteractive()) {
+                appContext.getSystemService(NotificationManager.class)
+                        .notify(ID, build(appContext, last));
+            }
+
+            if (last.optBoolean("run")) {
+                long now = System.currentTimeMillis();
+                loop.postDelayed(this, 1000 - (now % 1000) + 20);
+            }
+        }
+    };
+
     static void show(Context context, JSONObject state) {
+        appContext = context.getApplicationContext();
+        last = state;
+
         Notification notification = build(context, state);
         NotificationManager manager = context.getSystemService(NotificationManager.class);
 
@@ -52,6 +84,9 @@ final class TimerNotifier {
             manager.notify(ID, notification);
         }
 
+        loop.removeCallbacks(redraw);
+        if (state.optBoolean("run")) loop.postDelayed(redraw, 1000);
+
         long end = state.optLong("end", 0);
 
         if (state.optBoolean("run") && end > 0) schedule(context, end);
@@ -59,6 +94,8 @@ final class TimerNotifier {
     }
 
     static void stop(Context context) {
+        last = null;
+        loop.removeCallbacks(redraw);
         cancelAlarm(context);
         context.getSystemService(NotificationManager.class).cancel(ID);
 
@@ -74,8 +111,14 @@ final class TimerNotifier {
         boolean run = state.optBoolean("run");
         String name = state.optString("name", "Timer");
         String detail = state.optString("detail", "");
-        long left = state.optLong("left", 0);
         long end = state.optLong("end", 0);
+        long left = run && end > 0
+                ? Math.max(0, end - System.currentTimeMillis())
+                : state.optLong("left", 0);
+        long total = state.optLong("total", 0);
+
+        String time = clock(left);
+        String text = (run ? "" : "Paused · ") + name + (detail.isEmpty() ? "" : " · " + detail);
 
         Intent open = new Intent(context, MainActivity.class)
                 .setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
@@ -86,25 +129,21 @@ final class TimerNotifier {
                 .setOnlyAlertOnce(true)
                 .setCategory(Notification.CATEGORY_PROGRESS)
                 .setVisibility(Notification.VISIBILITY_PUBLIC)
+                .setShowWhen(false)
+                .setContentTitle(time)
+                .setContentText(text)
                 .setContentIntent(PendingIntent.getActivity(context, 0, open,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .addAction(action(context, ActionReceiver.TOGGLE, run ? "Pause" : "Resume"))
                 .addAction(action(context, ActionReceiver.SKIP, "Skip"));
 
-        if (run && end > 0) {
-            builder.setContentTitle(name)
-                    .setContentText(detail)
-                    .setWhen(end)
-                    .setShowWhen(true)
-                    .setUsesChronometer(true)
-                    .setChronometerCountDown(true);
-        } else {
-            builder.setContentTitle(name + " paused")
-                    .setContentText(clock(left) + " left" + (detail.isEmpty() ? "" : " · " + detail))
-                    .setShowWhen(false);
+        if (total > 0) {
+            int max = (int) Math.min(Integer.MAX_VALUE, total / 1000);
+            int done = (int) Math.max(0, Math.min(max, (total - left) / 1000));
+            builder.setProgress(max, done, false);
         }
 
-        promote(builder, run ? null : clock(left));
+        promote(builder, time);
 
         return builder.build();
     }

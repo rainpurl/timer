@@ -21,11 +21,11 @@ Live radio loads a YouTube embed, so serve the page over HTTP or HTTPS rather th
 
 `android/` holds a small Android app that opens timer.katr.es and keeps the time left in view while you use other apps.
 
-- While a timer runs, an ongoing notification counts down on its own and has Pause, Resume and Skip buttons. It shows on the lock screen too.
+- While a timer runs, an ongoing notification shows the time left as its title, with a progress bar and Pause, Resume and Skip buttons. It redraws each second while the screen is on, and shows on the lock screen too.
 - On Android 16 and later, the app also asks to show the countdown as a chip in the status bar (a Live Update). The first time you open the app it takes you to the setting to allow it.
 - At the end of each phase an alarm wakes the app, so the next phase starts and its sound plays on time even with the screen off.
 - The app loads the live site, so changes to `index.html` reach it without a new APK. If the live page does not report its timer to the app yet, the app reads the timer from the page's saved state instead (`android/app/src/main/assets/bridge.js`).
 - If notifications are off for the app, it opens its notification settings when a timer starts.
 - The "Lock screen countdown" setting turns the notification off and on.
 
-GitHub builds the app on every push to a `claude/` branch that changes `android/` and commits it as `android/timer.apk`. Each build gets a new signing key, so to install a newer build, uninstall the old one first.
+GitHub builds the app on every push to a `claude/` branch that changes `android/` and commits it as `android/timer.apk`. Builds on the same branch share a signing key kept in the Actions cache, so a newer build installs over the old one. The cache drops the key after 7 days without a build, or when the branch changes; the next build then has a new key, and you need to uninstall the old app before installing it.
